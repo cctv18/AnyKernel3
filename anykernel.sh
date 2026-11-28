@@ -47,30 +47,49 @@ else
     flash_boot
 fi
 ## end boot install
-# 优先选择模块路径
-if [ -f "$AKHOME/zram.zip" ]; then
-    MODULE_PATH="$AKHOME/zram.zip"
-    KSUD_PATH="/data/adb/ksud"
-    if [ -f "$KSUD_PATH" ]; then
-        ui_print "Installing zram Module..."
-        /data/adb/ksud module install "$MODULE_PATH"
-        ui_print "Installation Complete!"
-    else
-        ui_print "KSUD Not Found, skipping installation..."
+# Install bundled KernelSU modules only in booted Android; skip safely in Recovery
+ak_getprop() {
+    if command -v getprop >/dev/null 2>&1; then
+        getprop "$1" 2>/dev/null | tr -d '\r\n'
     fi
-else
-    ui_print "ZRAM module Not Found, skipping ZRAM module installation..."
-fi
-if [ -f "$AKHOME/kpn.zip" ]; then
-    MODULE_PATH="$AKHOME/kpn.zip"
+}
+
+ak_is_recovery_env() {
+    [ -d /twres ] || [ -d /FFiles ] || [ -e /sbin/recovery ] || [ -e /system/bin/recovery ] && return 0
+    [ "$(ak_getprop init.svc.recovery)" = "running" ] && return 0
+    [ "$(ak_getprop ro.twrp.boot)" = "1" ] && return 0
+    [ "$(ak_getprop ro.bootmode)" = "recovery" ] && return 0
+    return 1
+}
+
+BUNDLED_MODS=""
+[ -f "$AKHOME/zram.zip" ] && BUNDLED_MODS="${BUNDLED_MODS}zram.zip:zram "
+[ -f "$AKHOME/kpn.zip" ] && BUNDLED_MODS="${BUNDLED_MODS}kpn.zip:KP-N "
+
+if [ -n "$BUNDLED_MODS" ]; then
     KSUD_PATH="/data/adb/ksud"
-    if [ -f "$KSUD_PATH" ]; then
-        ui_print "Installing KP-N Module..."
-        /data/adb/ksud module install "$MODULE_PATH"
-        ui_print "Installation Complete!"
+    if ak_is_recovery_env || [ "$(ak_getprop sys.boot_completed)" != "1" ]; then
+        ui_print "Recovery / pre-boot environment detected; skipping ksud module install."
+        ui_print "检测到 Recovery / 未完全开机环境，已安全跳过内置模块安装。"
+        ui_print "Boot into Android and install the standalone module zip(s) in KernelSU Manager."
+    elif [ ! -x "$KSUD_PATH" ]; then
+        ui_print "KSUD not found or not executable ($KSUD_PATH), skipping bundled module installation..."
     else
-        ui_print "KSUD Not Found, skipping installation..."
+        MODULE_INSTALL_FAILED=""
+        for entry in $BUNDLED_MODS; do
+            mod_file="${entry%%:*}"
+            mod_label="${entry#*:}"
+            MODULE_PATH="$AKHOME/$mod_file"
+            ui_print "Installing $mod_label Module..."
+            if "$KSUD_PATH" module install "$MODULE_PATH"; then
+                ui_print "$mod_label Module Installation Complete!"
+            else
+                ui_print "ERROR: Failed to install $mod_label Module ($MODULE_PATH)"
+                MODULE_INSTALL_FAILED="${MODULE_INSTALL_FAILED} $mod_file"
+            fi
+        done
+        if [ -n "$MODULE_INSTALL_FAILED" ]; then
+            abort "Module installation failed:${MODULE_INSTALL_FAILED}"
+        fi
     fi
-else
-    ui_print "KP-N module Not Found, skipping KP-N module installation..."
 fi
